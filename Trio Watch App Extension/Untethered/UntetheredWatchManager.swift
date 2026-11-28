@@ -94,6 +94,8 @@ import WatchKit
     @ObservationIgnored var podPrefetch: (task: Task<Date?, Never>, at: Date)?
     /// When the session's pod connection last came up, for the watchOS count's clock (c225).
     @ObservationIgnored var podConnectedAt: Date?
+    /// A save of the pump's state is queued on the main queue.
+    @ObservationIgnored var pumpStateSavePending = false
     /// When an SMB was last left for the next reading after a long temp connection (c225): only once in a row.
     @ObservationIgnored var smbLeftAt: Date?
     /// A treatment came in while a loop ran; its determination follows.
@@ -1911,11 +1913,15 @@ import WatchKit
     }
 
     func savePumpState() {
+        guard pumpManager != nil else { return }
+        store.update { writePumpState(into: &$0) }
+    }
+
+    /// The session pump's state as part of a save that is being made anyway.
+    func writePumpState(into saved: inout UntetheredWatchData) {
         guard let pump = pumpManager else { return }
-        store.update {
-            $0.pumpRawValue = Self.plist(["managerIdentifier": pump.pluginIdentifier, "state": pump.rawState])
-            if let local = Self.plist(pump.localState) { $0.localStates[pump.pluginIdentifier] = local }
-        }
+        saved.pumpRawValue = Self.plist(["managerIdentifier": pump.pluginIdentifier, "state": pump.rawState])
+        if let local = Self.plist(pump.localState) { saved.localStates[pump.pluginIdentifier] = local }
     }
 
     func saveCGMState() {
