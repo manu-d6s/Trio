@@ -105,8 +105,6 @@ import WatchKit
     }
 
     @ObservationIgnored var pumpWork = PumpWork()
-    /// A save of the pump's state is queued on the main queue.
-    @ObservationIgnored var pumpStateSavePending = false
     /// The same, with the screens' update that follows the save.
     @ObservationIgnored var pumpEventsHandlingTook: TimeInterval = 0
     /// When an SMB was last left for the next reading after a long temp connection (c225): only once in a row.
@@ -1214,7 +1212,6 @@ import WatchKit
     /// Trio leaves the screen (wrist down or another app). watchOS freezes it within seconds, and twice on
     /// 20 October that froze the sensor's next connect before it was made: nothing woke the app for over 30 minutes.
     func appLeavingScreen() {
-        savePumpStateIfPending()
         guard isActive else { return }
         scheduleSessionRefresh()
     }
@@ -1976,21 +1973,20 @@ import WatchKit
     }
 
     func savePumpState() {
-        pumpStateSavePending = false
         guard let pump = pumpManager else { return }
         let start = Date()
+        defer { pumpWork.seconds += Date().timeIntervalSince(start) }
+        let raw = Self.plist(["managerIdentifier": pump.pluginIdentifier, "state": pump.rawState])
+        let local = Self.plist(pump.localState)
+        // A pod command reports many state changes in a row, and a save writes the full session state. A report
+        // that finds the state as it is saved writes nothing.
+        let isLocalSaved = local == nil || local == store.data.localStates[pump.pluginIdentifier]
+        if isLocalSaved, raw == store.data.pumpRawValue { return }
         store.update {
-            $0.pumpRawValue = Self.plist(["managerIdentifier": pump.pluginIdentifier, "state": pump.rawState])
-            if let local = Self.plist(pump.localState) { $0.localStates[pump.pluginIdentifier] = local }
+            $0.pumpRawValue = raw
+            if let local { $0.localStates[pump.pluginIdentifier] = local }
         }
         pumpWork.stateSaves += 1
-        pumpWork.seconds += Date().timeIntervalSince(start)
-    }
-
-    /// Makes a queued save of the pump's state now: ahead of the dose records it reported, and at the points after
-    /// which watchOS may suspend the app.
-    func savePumpStateIfPending() {
-        if pumpStateSavePending { savePumpState() }
     }
 
     func saveCGMState() {

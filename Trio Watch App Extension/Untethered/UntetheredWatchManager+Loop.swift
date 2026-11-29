@@ -70,7 +70,6 @@ extension UntetheredWatchManager {
                 }
                 if trigger == .podBack, self.podFrontTry == .running { self.podFrontTry = nil }
                 if self.podFrontTry == .pending { self.retryPodInFront() }
-                self.savePumpStateIfPending()
                 self.endLoopHold(releaseHold)
             }
             // Test (19 November): the pod at once after the reading, while the sensor's link and its wake are still
@@ -1425,7 +1424,6 @@ extension UntetheredWatchManager: PumpManagerDelegate {
     ) {
         // the look only reads the pod; its records are the phone's
         guard isSessionPump(manager as AnyObject) else { return completion(nil) }
-        savePumpStateIfPending()
         let increment = data.grant?.preferences.bolusIncrement ?? 0.05
         let epoch = data.session.epoch
         let identifiers = events.map { event in
@@ -1498,14 +1496,9 @@ extension UntetheredWatchManager: PumpManagerDelegate {
 
     func pumpManager(_: PumpManager, didAdjustPumpClockBy _: TimeInterval) {}
 
-    /// A pod command changes the pump's state many times in a row (27 for a cancel and a new temp basal), and each
-    /// save writes the full session state on the main queue, ahead of the dose records the pod's session waits for
-    /// with its connection open. Changes already queued share one save.
     func pumpManagerDidUpdateState(_: PumpManager) {
         pumpWork.stateUpdates += 1
-        guard !pumpStateSavePending else { return }
-        pumpStateSavePending = true
-        DispatchQueue.main.async { self.savePumpStateIfPending() }
+        savePumpState()
     }
 
     func pumpManager(
