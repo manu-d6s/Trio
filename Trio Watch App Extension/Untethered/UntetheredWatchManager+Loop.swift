@@ -1232,6 +1232,31 @@ extension UntetheredWatchManager {
         publishToWatchState()
     }
 
+    /// Changed on the watch: the same id and record key, so the phone replaces its entry (`carbs` of a known id).
+    func editCarbs(id: String, grams: Int, at date: Date) {
+        guard let grant = data.grant, let old = data.carbs.first(where: { $0.id == id }) else { return }
+        let entry = CarbsEntry(
+            id: id,
+            createdAt: old.createdAt,
+            actualDate: date,
+            carbs: min(Decimal(grams), grant.maxCarbs),
+            fat: old.fat,
+            protein: old.protein,
+            note: old.note,
+            enteredBy: old.enteredBy,
+            isFPU: old.isFPU,
+            fpuID: old.fpuID
+        )
+        store.update { $0.carbs = $0.carbs.map { $0.id == id ? entry : $0 } }
+        store.record(
+            UntetheredRecord(key: UntetheredRecord.carbsKey(id), date: date, kind: .carbs(entry)),
+            epoch: data.session.epoch
+        )
+        Task { await WatchLogger.shared.log("⌚️ Untethered: carbs edited on the watch: \(grams) g", force: true) }
+        refresh()
+        runLoop(.treatment)
+    }
+
     func deleteCarbs(id: String) {
         store.update { $0.carbs.removeAll { $0.id == id } }
         store.record(
@@ -2052,7 +2077,7 @@ extension UntetheredWatchManager: CGMManagerDelegate {
         for tap in 0 ..< taps {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(tap)) { WKInterfaceDevice.current().play(.failure) }
         }
-        Task { await WatchLogger.shared.log("⌚️ Untethered alarm: \(Self.podLinkTitle) after \(minutes) min", force: true) }
+        Task { await WatchLogger.shared.log("⌚️ Watch mode alarm: \(Self.podLinkTitle) after \(minutes) min", force: true) }
         reconnectPod(pump, minutes: minutes, now: now)
     }
 
@@ -2362,7 +2387,7 @@ extension UntetheredWatchManager: CGMManagerDelegate {
         )
         DispatchQueue.main.async {
             // the phone's own reading: the hand-back to a phone that reads again goes by it (`phoneCanLoop`)
-            WatchG7Reader.shared.notePhoneOwnReading(reading.date)
+            WatchPhoneSigns.shared.notePhoneOwnReading(reading.date)
             guard reading.date > (self.pendingPhoneReading?.date ?? .distantPast) else { return }
             self.pendingPhoneReading = reading
             self.takePendingPhoneReading()
@@ -2426,7 +2451,7 @@ extension UntetheredWatchManager: CGMManagerDelegate {
             sensorGlucose.map(\.dateString).max() ?? .distantPast,
             Date().addingTimeInterval(-60 * 60)
         )
-        let readings = WatchG7Reader.shared.history.filter { $0.date > since.addingTimeInterval(60) }
+        let readings = WatchState.shared.ownReadings(since: since.addingTimeInterval(60))
         guard !readings.isEmpty else { return }
         Task {
             await WatchLogger.shared.log(
@@ -2434,12 +2459,10 @@ extension UntetheredWatchManager: CGMManagerDelegate {
                 force: true
             )
         }
-        takeReadings(readings.map {
-            SessionReading(
-                date: $0.date,
-                mgdl: $0.glucose,
-                direction: BloodGlucose.Direction(rawValue: $0.trendName ?? "") ?? .none
-            )
+        takeReadings(readings.compactMap { reading in
+            (reading.glucose ?? reading.sgv).map {
+                SessionReading(date: reading.dateString, mgdl: $0, direction: reading.direction ?? .none)
+            }
         })
     }
 
@@ -2541,7 +2564,6 @@ extension UntetheredWatchManager {
     /// The watch is the only device watching glucose: low, high and a stalled loop sound here.
     /// Run on every reading and every wake: the loop and sensor alarms are for exactly the times no reading comes.
     func checkAlarms() {
-        WatchG7Reader.shared.refreshSensorWarning()
         guard isActive, let grant = data.grant else { return }
         let now = Date()
         let latest = data.glucose.max(by: { $0.dateString < $1.dateString })
@@ -2549,13 +2571,12 @@ extension UntetheredWatchManager {
         // Trio: the thresholds of the phone's glucose alarms, as the watch's own reader uses them (urgent low
         // included), in the units shown; the glucose range only when the phone has no such alarm turned on.
         if let latest, let value = latest.glucose ?? latest.sgv, now.timeIntervalSince(latest.dateString) < 12 * 60 {
-            let reader = WatchG7Reader.shared
             let mgdl = Double(value)
-            let low = reader.lowMgDL ?? NSDecimalNumber(decimal: grant.lowGlucose).doubleValue
-            let high = reader.highMgDL ?? NSDecimalNumber(decimal: grant.highGlucose).doubleValue
-            let body = "\(reader.format(mgdl)) \(reader.units) \(reader.arrow(for: latest.direction?.rawValue))"
+            let low = WatchPhoneSigns.shared.lowMgDL ?? NSDecimalNumber(decimal: grant.lowGlucose).doubleValue
+            let high = WatchPhoneSigns.shared.highMgDL ?? NSDecimalNumber(decimal: grant.highGlucose).doubleValue
+            let body = "\(WatchPhoneSigns.shared.format(mgdl)) \(WatchPhoneSigns.shared.units) \(WatchPhoneSigns.shared.arrow(for: latest.direction?.rawValue))"
                 .trimmingCharacters(in: .whitespaces)
-            if mgdl <= reader.urgentLowMgDL {
+            if mgdl <= WatchPhoneSigns.shared.urgentLowMgDL {
                 alarm("urgentLow", title: String(localized: "Urgent Low"), body: body, every: 5 * 60)
             } else if mgdl <= low {
                 alarm("low", title: String(localized: "Low Glucose"), body: body, every: 15 * 60)
@@ -2751,8 +2772,8 @@ extension UntetheredWatchManager {
         Self.lastAlarm[kind] = Date()
         notify(id: Self.notificationPrefix + kind, title: title, body: body)
         // felt at once while the app runs, as the watch's G7 reader alerts; the notification may wait for the screen
-        WKInterfaceDevice.current().play(kind == "high" ? .notification : .failure)
-        Task { await WatchLogger.shared.log("⌚️ Untethered alarm: \(title) \(body)", force: true) }
+        Self.playAlarmTaps(kind)
+        Task { await WatchLogger.shared.log("⌚️ Watch mode alarm: \(title) \(body)", force: true) }
     }
 
     /// The alarms that mean nobody is looping or the user is in danger: critical with Settings › Notifications ›
@@ -2831,7 +2852,7 @@ extension UntetheredWatchManager {
             )
         }
         func updateComplication() {
-            ComplicationStore.update(
+            UntetheredComplicationStore.update(
                 from: state,
                 isMmol: units != .mgdL,
                 lowMgDL: NSDecimalNumber(decimal: grant.lowGlucose).doubleValue,
@@ -3198,5 +3219,31 @@ extension UntetheredWatchManager {
             )
         }
         runLoop(.podBack)
+    }
+}
+
+extension UntetheredWatchManager {
+    /// Alarms told apart by feel (28 November). Urgent low: three strong taps, a pause, again, for about 30 s or until
+    /// Trio is in front; it comes back every 5 minutes while it lasts. High: two short taps. The others: one strong
+    /// tap. Felt while the app runs: in watch mode always, outside it as long as watchOS keeps the app awake.
+    static func playAlarmTaps(_ kind: String) {
+        let device = WKInterfaceDevice.current()
+        switch kind {
+        case "urgentLow":
+            for burst in 0 ..< 8 {
+                for tap in 0 ..< 3 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Double(burst) * 3.8 + Double(tap) * 0.6) {
+                        // seen: the rest would only buzz on the open app
+                        guard burst == 0 || WKApplication.shared().applicationState != .active else { return }
+                        device.play(.failure)
+                    }
+                }
+            }
+        case "high":
+            device.play(.notification)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { device.play(.notification) }
+        default:
+            device.play(.failure)
+        }
     }
 }

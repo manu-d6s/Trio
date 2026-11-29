@@ -208,7 +208,7 @@ final class UntetheredStore {
         return load()
     }
 
-    /// The last write did not go through: the file is older than `data`.
+    /// The last write that was tried did not go through.
     private(set) var lastWriteFailed = false
 
     @discardableResult func update<T>(_ change: (inout UntetheredWatchData) -> T) -> T {
