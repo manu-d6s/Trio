@@ -1424,7 +1424,8 @@ extension UntetheredWatchManager: PumpManagerDelegate {
         completion: @escaping (Error?) -> Void
     ) {
         // the look only reads the pod; its records are the phone's
-        guard isSessionPump(manager as AnyObject), let pump = pumpManager else { return completion(nil) }
+        guard isSessionPump(manager as AnyObject) else { return completion(nil) }
+        savePumpStateIfPending()
         let increment = data.grant?.preferences.bolusIncrement ?? 0.05
         let epoch = data.session.epoch
         let identifiers = events.map { event in
@@ -1435,37 +1436,39 @@ extension UntetheredWatchManager: PumpManagerDelegate {
         let bolusFinalized = zip(events, identifiers).contains { event, id in
             event.type == .bolus && event.dose?.isMutable == false && wasMutable.contains(id)
         }
-        // one save for the whole batch: the pod's session waits for this completion with its connection open, and
-        // each save writes the full session state. The pump's state goes into the same write, so on disk it is never
-        // older than the dose records it reported.
         let storeStart = Date()
-        pumpStateSavePending = false
-        store.update { saved in
-            Self.writeState(of: pump, into: &saved)
-            if replacePendingEvents {
-                let dropped = saved.mutablePumpEventIDs.subtracting(identifiers)
-                saved.removePumpEvents(dropped)
-                saved.mutablePumpEventIDs = []
-                for id in dropped {
-                    saved.keep(
-                        UntetheredRecord(key: UntetheredRecord.pumpEventKey(id), date: Date(), kind: .pumpEventDropped(id)),
-                        epoch: epoch
-                    )
-                }
+        if replacePendingEvents {
+            let asserted = Set(identifiers)
+            let dropped = store.data.mutablePumpEventIDs.subtracting(asserted)
+            store.update {
+                $0.removePumpEvents(dropped)
+                $0.mutablePumpEventIDs = []
             }
-            for (event, identifier) in zip(events, identifiers) {
-                if event.dose?.isMutable == true { saved.mutablePumpEventIDs.insert(identifier) }
-                saved.upsertPumpEvent(
+            for id in dropped {
+                store.record(
+                    UntetheredRecord(key: UntetheredRecord.pumpEventKey(id), date: Date(), kind: .pumpEventDropped(id)),
+                    epoch: epoch
+                )
+            }
+        }
+        store.update { data in
+            for (event, id) in zip(events, identifiers) where event.dose?.isMutable == true {
+                data.mutablePumpEventIDs.insert(id)
+            }
+        }
+        for (event, identifier) in zip(events, identifiers) {
+            store.update {
+                $0.upsertPumpEvent(
                     id: identifier,
                     history: UntetheredAlgorithm.historyEvents(event, id: identifier, bolusIncrement: increment),
                     tdd: UntetheredAlgorithm.tddEvent(event, id: identifier, bolusIncrement: increment)
                 )
-                if let raw = try? PropertyListSerialization.data(fromPropertyList: event.rawValue, format: .binary, options: 0) {
-                    saved.keep(
-                        UntetheredRecord(key: UntetheredRecord.pumpEventKey(identifier), date: event.date, kind: .pumpEvent(raw)),
-                        epoch: epoch
-                    )
-                }
+            }
+            if let raw = try? PropertyListSerialization.data(fromPropertyList: event.rawValue, format: .binary, options: 0) {
+                store.record(
+                    UntetheredRecord(key: UntetheredRecord.pumpEventKey(identifier), date: event.date, kind: .pumpEvent(raw)),
+                    epoch: epoch
+                )
             }
         }
         pumpEventsStoreTook = Date().timeIntervalSince(storeStart)
@@ -1495,20 +1498,14 @@ extension UntetheredWatchManager: PumpManagerDelegate {
 
     func pumpManager(_: PumpManager, didAdjustPumpClockBy _: TimeInterval) {}
 
-    /// A pod command changes the pump's state many times in a row, and each save writes the full session state on the
-    /// main queue, ahead of the dose records the pod's session waits for. Changes already queued share one save.
+    /// A pod command changes the pump's state many times in a row (27 for a cancel and a new temp basal), and each
+    /// save writes the full session state on the main queue, ahead of the dose records the pod's session waits for
+    /// with its connection open. Changes already queued share one save.
     func pumpManagerDidUpdateState(_: PumpManager) {
         pumpWork.stateUpdates += 1
         guard !pumpStateSavePending else { return }
         pumpStateSavePending = true
-        DispatchQueue.main.async {
-            // a save of pump events in between has written the state already
-            guard self.pumpStateSavePending else { return }
-            let start = Date()
-            self.savePumpState()
-            self.pumpWork.stateSaves += 1
-            self.pumpWork.seconds += Date().timeIntervalSince(start)
-        }
+        DispatchQueue.main.async { self.savePumpStateIfPending() }
     }
 
     func pumpManager(

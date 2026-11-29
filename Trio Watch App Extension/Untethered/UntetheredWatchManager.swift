@@ -1978,18 +1978,19 @@ import WatchKit
     func savePumpState() {
         pumpStateSavePending = false
         guard let pump = pumpManager else { return }
-        store.update { Self.writeState(of: pump, into: &$0) }
+        let start = Date()
+        store.update {
+            $0.pumpRawValue = Self.plist(["managerIdentifier": pump.pluginIdentifier, "state": pump.rawState])
+            if let local = Self.plist(pump.localState) { $0.localStates[pump.pluginIdentifier] = local }
+        }
+        pumpWork.stateSaves += 1
+        pumpWork.seconds += Date().timeIntervalSince(start)
     }
 
-    /// Makes a queued save of the pump's state now, at the points after which watchOS may suspend the app.
+    /// Makes a queued save of the pump's state now: ahead of the dose records it reported, and at the points after
+    /// which watchOS may suspend the app.
     func savePumpStateIfPending() {
         if pumpStateSavePending { savePumpState() }
-    }
-
-    /// The pump's state as part of a save that is being made anyway.
-    static func writeState(of pump: PumpManager & ExclusiveDeviceControl, into saved: inout UntetheredWatchData) {
-        saved.pumpRawValue = Self.plist(["managerIdentifier": pump.pluginIdentifier, "state": pump.rawState])
-        if let local = Self.plist(pump.localState) { saved.localStates[pump.pluginIdentifier] = local }
     }
 
     func saveCGMState() {
