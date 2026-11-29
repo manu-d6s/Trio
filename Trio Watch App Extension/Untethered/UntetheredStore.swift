@@ -93,7 +93,7 @@ extension UntetheredWatchData {
         if let tdd { tddPumpHistory.append(tdd) }
     }
 
-    /// Keeps a new version for the phone and in the checksums.
+    /// A record's new version, as `UntetheredStore.record` keeps it, inside a save that is being made anyway.
     mutating func keep(_ record: UntetheredRecord, epoch: Int) {
         pending[epoch, default: [:]][record.key] = record
         entries[epoch, default: [:]][record.key] = record.syncEntry

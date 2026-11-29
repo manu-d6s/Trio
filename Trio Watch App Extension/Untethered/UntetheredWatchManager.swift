@@ -1214,6 +1214,7 @@ import WatchKit
     /// Trio leaves the screen (wrist down or another app). watchOS freezes it within seconds, and twice on
     /// 20 October that froze the sensor's next connect before it was made: nothing woke the app for over 30 minutes.
     func appLeavingScreen() {
+        savePumpStateIfPending()
         guard isActive else { return }
         scheduleSessionRefresh()
     }
@@ -1975,13 +1976,18 @@ import WatchKit
     }
 
     func savePumpState() {
-        guard pumpManager != nil else { return }
-        store.update { writePumpState(into: &$0) }
+        pumpStateSavePending = false
+        guard let pump = pumpManager else { return }
+        store.update { Self.writeState(of: pump, into: &$0) }
     }
 
-    /// The session pump's state as part of a save that is being made anyway.
-    func writePumpState(into saved: inout UntetheredWatchData) {
-        guard let pump = pumpManager else { return }
+    /// Makes a queued save of the pump's state now, at the points after which watchOS may suspend the app.
+    func savePumpStateIfPending() {
+        if pumpStateSavePending { savePumpState() }
+    }
+
+    /// The pump's state as part of a save that is being made anyway.
+    static func writeState(of pump: PumpManager & ExclusiveDeviceControl, into saved: inout UntetheredWatchData) {
         saved.pumpRawValue = Self.plist(["managerIdentifier": pump.pluginIdentifier, "state": pump.rawState])
         if let local = Self.plist(pump.localState) { saved.localStates[pump.pluginIdentifier] = local }
     }
