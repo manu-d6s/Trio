@@ -1435,14 +1435,17 @@ extension UntetheredWatchManager: PumpManagerDelegate {
             event.type == .bolus && event.dose?.isMutable == false && wasMutable.contains(id)
         }
         // one save for the whole batch: the pod's session waits for this completion with its connection open, and
-        // each save writes the full session state
+        // each save writes the full session state. The pump's state goes into the same write, so on disk it is never
+        // older than the dose records it reported.
         let storeStart = Date()
         var records: [UntetheredRecord] = []
-        store.update { data in
+        pumpStateSavePending = false
+        store.update { saved in
+            writePumpState(into: &saved)
             if replacePendingEvents {
-                let dropped = data.mutablePumpEventIDs.subtracting(identifiers)
-                data.removePumpEvents(dropped)
-                data.mutablePumpEventIDs = []
+                let dropped = saved.mutablePumpEventIDs.subtracting(identifiers)
+                saved.removePumpEvents(dropped)
+                saved.mutablePumpEventIDs = []
                 for id in dropped {
                     records.append(
                         UntetheredRecord(key: UntetheredRecord.pumpEventKey(id), date: Date(), kind: .pumpEventDropped(id))
@@ -1450,8 +1453,8 @@ extension UntetheredWatchManager: PumpManagerDelegate {
                 }
             }
             for (event, identifier) in zip(events, identifiers) {
-                if event.dose?.isMutable == true { data.mutablePumpEventIDs.insert(identifier) }
-                data.upsertPumpEvent(
+                if event.dose?.isMutable == true { saved.mutablePumpEventIDs.insert(identifier) }
+                saved.upsertPumpEvent(
                     id: identifier,
                     history: UntetheredAlgorithm.historyEvents(event, id: identifier, bolusIncrement: increment),
                     tdd: UntetheredAlgorithm.tddEvent(event, id: identifier, bolusIncrement: increment)
@@ -1462,11 +1465,7 @@ extension UntetheredWatchManager: PumpManagerDelegate {
                     )
                 }
             }
-            for record in records {
-                data.pending[epoch, default: [:]][record.key] = record
-                data.entries[epoch, default: [:]][record.key] = record.syncEntry
-                data.unsent.insert(record.id)
-            }
+            for record in records { saved.keep(record, epoch: epoch) }
         }
         pumpEventsStoreTook = Date().timeIntervalSince(storeStart)
         refresh()
@@ -1502,6 +1501,8 @@ extension UntetheredWatchManager: PumpManagerDelegate {
         guard !pumpStateSavePending else { return }
         pumpStateSavePending = true
         DispatchQueue.main.async {
+            // a save of pump events in between has written the state already
+            guard self.pumpStateSavePending else { return }
             self.pumpStateSavePending = false
             let start = Date()
             self.savePumpState()

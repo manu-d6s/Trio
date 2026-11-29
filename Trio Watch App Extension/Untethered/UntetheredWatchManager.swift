@@ -1975,11 +1975,15 @@ import WatchKit
     }
 
     func savePumpState() {
+        guard pumpManager != nil else { return }
+        store.update { writePumpState(into: &$0) }
+    }
+
+    /// The session pump's state as part of a save that is being made anyway.
+    func writePumpState(into saved: inout UntetheredWatchData) {
         guard let pump = pumpManager else { return }
-        store.update {
-            $0.pumpRawValue = Self.plist(["managerIdentifier": pump.pluginIdentifier, "state": pump.rawState])
-            if let local = Self.plist(pump.localState) { $0.localStates[pump.pluginIdentifier] = local }
-        }
+        saved.pumpRawValue = Self.plist(["managerIdentifier": pump.pluginIdentifier, "state": pump.rawState])
+        if let local = Self.plist(pump.localState) { saved.localStates[pump.pluginIdentifier] = local }
     }
 
     func saveCGMState() {
