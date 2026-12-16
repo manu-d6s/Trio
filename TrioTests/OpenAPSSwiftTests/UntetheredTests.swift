@@ -707,7 +707,7 @@ import Testing
         let atLoop = 10 + 4.0 / 60 + 1.0 * 4 / 60 + 0.3
         func verdict(tempEndedAt: Date?) throws -> UntetheredAudit.Verdict {
             let first = try #require(UntetheredAudit.firstCheckFromCopy(
-                copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, tempEndedAt: releasedAt, history: history
+                copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, tempEndedAt: tempEndedAt, history: history
             ))
             let expected = UntetheredAudit.expectedDelivery(
                 from: first.at, to: t0 + 300, history: first.history, basalProfile: profile,
