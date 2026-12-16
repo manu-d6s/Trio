@@ -41,6 +41,30 @@ enum UntetheredAudit {
         return units
     }
 
+    /// The first check of the pod's total in a session the phone started: from the grant's copy of the pod, not from
+    /// the takeover's reading, so what the pod delivered after the copy that the grant's history lacks (a dose the
+    /// phone gave while it made the grant) is found before the watch's first dose. The phone cancelled the temp basal
+    /// running at its release: a zero-length temp at `releasedAt` ends the grant's there. Nil without the copy's total,
+    /// or with a copy newer than the takeover's reading.
+    static func firstCheckFromCopy(
+        copyUnits: Double?,
+        copyAt: Date,
+        takeoverAt: Date?,
+        releasedAt: Date?,
+        history: [PumpHistoryEvent]
+    ) -> (units: Double, at: Date, history: [PumpHistoryEvent])? {
+        guard let copyUnits, takeoverAt.map({ copyAt <= $0 }) ?? true else { return nil }
+        guard let releasedAt, releasedAt > copyAt else { return (copyUnits, copyAt, history) }
+        let cancel = PumpHistoryEvent(
+            id: "untethered-release-cancel",
+            type: .tempBasal,
+            timestamp: releasedAt,
+            amount: 0,
+            duration: 0
+        )
+        return (copyUnits, copyAt, history + [cancel])
+    }
+
     static func verdict(delivered: Decimal, expected: Decimal) -> Verdict {
         let unexplained = delivered - expected
         if unexplained > tolerance { return .unrecorded(unexplained) }

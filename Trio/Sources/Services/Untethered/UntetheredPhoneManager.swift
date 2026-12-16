@@ -89,13 +89,25 @@ enum UntetheredGate {
         return locked
     } }
 
+    /// A start is building its grant: a dose the phone gave now wouldn't be in what the watch is given. In memory
+    /// only: a start doesn't outlive the app.
+    private static var starting = false
+
+    /// Set while a start builds its grant, until the session holds the phone's dosing or the start failed.
+    static func setStarting(_ value: Bool) {
+        lock.withLock { starting = value }
+        DispatchQueue.main.async {
+            Foundation.NotificationCenter.default.post(name: .untetheredGateDidChange, object: nil)
+        }
+    }
+
     /// The phone may loop, bolus and change the pump.
     static var phoneMayDose: Bool {
-        let (state, locked) = lock.withLock { () -> (UntetheredPhoneState, Bool) in
+        let (state, locked, starting) = lock.withLock { () -> (UntetheredPhoneState, Bool, Bool) in
             loadIfNeeded()
-            return (cached, self.locked)
+            return (cached, self.locked, self.starting)
         }
-        return !locked && state.session.isIdle && !state.pumpReturnPending
+        return !locked && !starting && state.session.isIdle && !state.pumpReturnPending
     }
 
     /// After a take-back, until the watch's records are in (at most 2 minutes): the iPhone's insulin on board lacks
@@ -1126,6 +1138,9 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
                     String(localized: "The pump doesn't answer. Keep the phone close to the pod and try again.")
                 )
             }
+            // no dosing from here: the grant's history has to hold everything the phone gave before the watch takes over
+            UntetheredGate.setStarting(true)
+            defer { UntetheredGate.setStarting(false) }
             let grant = try await makeGrant(linkedOverrideID: linkedOverrideID)
             prepareAttempts = 0
             await apply(.start(grant))

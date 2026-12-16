@@ -673,6 +673,70 @@ import Testing
         #expect(abs(NSDecimalNumber(decimal: before - 4).doubleValue) < 0.0001)
     }
 
+    @Test("watch check: a start's first check finds an SMB the phone gave while it made the grant") func firstCheckFindsGrantGap() throws {
+        let profile = [BasalProfileEntry(start: "00:00", minutes: 0, rate: 1)]
+        // the copy says 10 U at t0; a 0.5 U SMB after it isn't in the grant's history; the watch read the pod at
+        // t0 + 2 min and loops at t0 + 5 min, the pod at its scheduled 1 U/h throughout
+        let atTakeover = 10 + 2.0 / 60 + 0.5
+        let atLoop = 10 + 5.0 / 60 + 0.5
+        let first = try #require(UntetheredAudit.firstCheckFromCopy(
+            copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, releasedAt: t0 + 60, history: []
+        ))
+        #expect(first.at == t0)
+        let expected = UntetheredAudit.expectedDelivery(
+            from: first.at, to: t0 + 300, history: first.history, basalProfile: profile, bolusDeliveryRate: bolusDeliveryRate
+        )
+        guard case let .unrecorded(units) = UntetheredAudit.verdict(delivered: Decimal(atLoop - first.units), expected: expected)
+        else {
+            Issue.record("the SMB should be unexplained")
+            return
+        }
+        #expect(abs(NSDecimalNumber(decimal: units - 0.5).doubleValue) < 0.01)
+        // from the takeover's reading the SMB is already in the count, and nothing looks missing
+        let fromTakeover = UntetheredAudit.expectedDelivery(
+            from: t0 + 120, to: t0 + 300, history: [], basalProfile: profile, bolusDeliveryRate: bolusDeliveryRate
+        )
+        #expect(UntetheredAudit.verdict(delivered: Decimal(atLoop - atTakeover), expected: fromTakeover) == .explained)
+    }
+
+    @Test("watch check: the temp basal the phone cancelled at its release ends there") func firstCheckEndsReleasedTemp() throws {
+        let profile = [BasalProfileEntry(start: "00:00", minutes: 0, rate: 1)]
+        // a 4 U/h temp from t0 − 10 min for 30 min, cancelled at the release at t0 + 1 min and not set again; a 0.3 U
+        // SMB after the copy isn't in the grant's history
+        let history = [PumpHistoryEvent(id: "t", type: .tempBasal, timestamp: t0 - 600, amount: 4, duration: 30)]
+        let atLoop = 10 + 4.0 / 60 + 1.0 * 4 / 60 + 0.3
+        func verdict(releasedAt: Date?) throws -> UntetheredAudit.Verdict {
+            let first = try #require(UntetheredAudit.firstCheckFromCopy(
+                copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, releasedAt: releasedAt, history: history
+            ))
+            let expected = UntetheredAudit.expectedDelivery(
+                from: first.at, to: t0 + 300, history: first.history, basalProfile: profile,
+                bolusDeliveryRate: bolusDeliveryRate
+            )
+            return UntetheredAudit.verdict(delivered: Decimal(atLoop - first.units), expected: expected)
+        }
+        guard case let .unrecorded(units) = try verdict(releasedAt: t0 + 60) else {
+            Issue.record("the SMB should be unexplained")
+            return
+        }
+        #expect(abs(NSDecimalNumber(decimal: units - 0.3).doubleValue) < 0.01)
+        // with the temp counted on to the loop, it hides most of the SMB
+        #expect(try verdict(releasedAt: nil) == .explained)
+    }
+
+    @Test("watch check: no first check from a copy without a total or newer than the takeover") func firstCheckFromCopyEdges() {
+        #expect(UntetheredAudit.firstCheckFromCopy(
+            copyUnits: nil, copyAt: t0, takeoverAt: t0 + 120, releasedAt: t0 + 60, history: []
+        ) == nil)
+        #expect(UntetheredAudit.firstCheckFromCopy(
+            copyUnits: 10, copyAt: t0 + 180, takeoverAt: t0 + 120, releasedAt: t0 + 60, history: []
+        ) == nil)
+        // without the release's time (an older phone) the history stays as the grant had it
+        #expect(UntetheredAudit.firstCheckFromCopy(
+            copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, releasedAt: nil, history: []
+        )?.history.isEmpty == true)
+    }
+
     @Test("audit: a finalized temp counts what the pump reported, in proportion where the span cuts it") func auditReportedTemps() {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(identifier: "UTC")!

@@ -1091,8 +1091,24 @@ extension UntetheredWatchManager {
         let now = Date()
         let units = reading.units
         let start = data.session.startStatus
-        let baseline = data.podTotalCheck.map { (units: $0.units, at: $0.at) }
-            ?? start.flatMap { status in status.deliveredUnits.map { (units: $0, at: status.date) } }
+        // a booked unexplained amount isn't expected delivery: it would hide real insulin from elsewhere in the
+        // next check
+        var history = data.tddPumpHistory.filter { !$0.id.hasPrefix(Self.unexplainedPrefix) }
+        var baseline = data.podTotalCheck.map { (units: $0.units, at: $0.at) }
+        // the session's first check, of a start from the phone: from the grant's copy (`firstCheckFromCopy`)
+        if baseline == nil, !data.session.startedWithoutPhone, let copy = Self.configuration(grant.pumpConfiguration),
+           let first = UntetheredAudit.firstCheckFromCopy(
+               copyUnits: copy.deliveredUnits,
+               copyAt: copy.asOf,
+               takeoverAt: start?.date,
+               releasedAt: data.handover?.committedAt,
+               history: history
+           )
+        {
+            baseline = (units: first.units, at: first.at)
+            history = first.history
+        }
+        baseline = baseline ?? start.flatMap { status in status.deliveredUnits.map { (units: $0, at: status.date) } }
         // compared by the time the pod gave each count, not the time of the check: a loop that finds the pump data
         // fresh enough reads no new count, and a dose command's answer brings a newer one after the check. With the
         // time of the check, an SMB counted in such a later answer looked like insulin from elsewhere (0.67 U,
@@ -1105,9 +1121,7 @@ extension UntetheredWatchManager {
         let expected = UntetheredAudit.expectedDelivery(
             from: baseline.at,
             to: reading.at,
-            // a booked unexplained amount isn't expected delivery: it would hide real insulin from elsewhere in the
-            // next check
-            history: data.tddPumpHistory.filter { !$0.id.hasPrefix(Self.unexplainedPrefix) },
+            history: history,
             basalProfile: grant.basalProfile,
             bolusDeliveryRate: odometer.bolusDeliveryRate
         )
