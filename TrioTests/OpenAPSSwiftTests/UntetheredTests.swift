@@ -680,7 +680,7 @@ import Testing
         let atTakeover = 10 + 2.0 / 60 + 0.5
         let atLoop = 10 + 5.0 / 60 + 0.5
         let first = try #require(UntetheredAudit.firstCheckFromCopy(
-            copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, releasedAt: t0 + 60, history: []
+            copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, tempEndedAt: t0 + 60, history: []
         ))
         #expect(first.at == t0)
         let expected = UntetheredAudit.expectedDelivery(
@@ -705,9 +705,9 @@ import Testing
         // SMB after the copy isn't in the grant's history
         let history = [PumpHistoryEvent(id: "t", type: .tempBasal, timestamp: t0 - 600, amount: 4, duration: 30)]
         let atLoop = 10 + 4.0 / 60 + 1.0 * 4 / 60 + 0.3
-        func verdict(releasedAt: Date?) throws -> UntetheredAudit.Verdict {
+        func verdict(tempEndedAt: Date?) throws -> UntetheredAudit.Verdict {
             let first = try #require(UntetheredAudit.firstCheckFromCopy(
-                copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, releasedAt: releasedAt, history: history
+                copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, tempEndedAt: releasedAt, history: history
             ))
             let expected = UntetheredAudit.expectedDelivery(
                 from: first.at, to: t0 + 300, history: first.history, basalProfile: profile,
@@ -715,25 +715,26 @@ import Testing
             )
             return UntetheredAudit.verdict(delivered: Decimal(atLoop - first.units), expected: expected)
         }
-        guard case let .unrecorded(units) = try verdict(releasedAt: t0 + 60) else {
+        guard case let .unrecorded(units) = try verdict(tempEndedAt: t0 + 60) else {
             Issue.record("the SMB should be unexplained")
             return
         }
         #expect(abs(NSDecimalNumber(decimal: units - 0.3).doubleValue) < 0.01)
         // with the temp counted on to the loop, it hides most of the SMB
-        #expect(try verdict(releasedAt: nil) == .explained)
+        #expect(try verdict(tempEndedAt: nil) == .explained)
     }
 
     @Test("watch check: no first check from a copy without a total or newer than the takeover") func firstCheckFromCopyEdges() {
         #expect(UntetheredAudit.firstCheckFromCopy(
-            copyUnits: nil, copyAt: t0, takeoverAt: t0 + 120, releasedAt: t0 + 60, history: []
+            copyUnits: nil, copyAt: t0, takeoverAt: t0 + 120, tempEndedAt: t0 + 60, history: []
         ) == nil)
         #expect(UntetheredAudit.firstCheckFromCopy(
-            copyUnits: 10, copyAt: t0 + 180, takeoverAt: t0 + 120, releasedAt: t0 + 60, history: []
+            copyUnits: 10, copyAt: t0 + 180, takeoverAt: t0 + 120, tempEndedAt: t0 + 60, history: []
         ) == nil)
-        // without the release's time (an older phone) the history stays as the grant had it
+        // without a cancel at the release (no temp ran, the cancel failed, an older phone) the history stays as the
+        // grant had it
         #expect(UntetheredAudit.firstCheckFromCopy(
-            copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, releasedAt: nil, history: []
+            copyUnits: 10, copyAt: t0, takeoverAt: t0 + 120, tempEndedAt: nil, history: []
         )?.history.isEmpty == true)
     }
 

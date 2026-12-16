@@ -89,13 +89,20 @@ enum UntetheredGate {
         return locked
     } }
 
-    /// A start is building its grant: a dose the phone gave now wouldn't be in what the watch is given. In memory
-    /// only: a start doesn't outlive the app.
-    private static var starting = false
+    /// Starts building their grant: a dose the phone gave now wouldn't be in what the watch is given. A count, as
+    /// starts from the screen and a Shortcut can overlap. In memory only: a start doesn't outlive the app.
+    private static var startsUnderWay = 0
 
-    /// Set while a start builds its grant, until the session holds the phone's dosing or the start failed.
-    static func setStarting(_ value: Bool) {
-        lock.withLock { starting = value }
+    /// From a start's grant until the session holds the phone's dosing or the start failed (`endStart`).
+    static func beginStart() {
+        lock.withLock { startsUnderWay += 1 }
+        DispatchQueue.main.async {
+            Foundation.NotificationCenter.default.post(name: .untetheredGateDidChange, object: nil)
+        }
+    }
+
+    static func endStart() {
+        lock.withLock { startsUnderWay = max(0, startsUnderWay - 1) }
         DispatchQueue.main.async {
             Foundation.NotificationCenter.default.post(name: .untetheredGateDidChange, object: nil)
         }
@@ -105,7 +112,7 @@ enum UntetheredGate {
     static var phoneMayDose: Bool {
         let (state, locked, starting) = lock.withLock { () -> (UntetheredPhoneState, Bool, Bool) in
             loadIfNeeded()
-            return (cached, self.locked, self.starting)
+            return (cached, self.locked, startsUnderWay > 0)
         }
         return !locked && !starting && state.session.isIdle && !state.pumpReturnPending
     }
@@ -1139,8 +1146,8 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
                 )
             }
             // no dosing from here: the grant's history has to hold everything the phone gave before the watch takes over
-            UntetheredGate.setStarting(true)
-            defer { UntetheredGate.setStarting(false) }
+            UntetheredGate.beginStart()
+            defer { UntetheredGate.endStart() }
             let grant = try await makeGrant(linkedOverrideID: linkedOverrideID)
             prepareAttempts = 0
             await apply(.start(grant))
@@ -2253,8 +2260,8 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
         for _ in 0 ..< 60 where apsManager.isLooping.value {
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        let tempBasal = await apsManager.pumpManager?.handOverTempBasal(scheduledRate: scheduledBasalRate(), cancellingHigh: true)
-            .resume
+        let handed = await apsManager.pumpManager?.handOverTempBasal(scheduledRate: scheduledBasalRate(), cancellingHigh: true)
+        let tempBasal = handed?.resume
         let pump = apsManager.pumpManager as? ExclusiveDeviceControl
         let configuration = pump.flatMap { try? Self.plist($0.exportConfiguration()) }
         pump?.releaseControl()
@@ -2265,7 +2272,7 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
         }
         debug(.watch, "Untethered: pump released to the watch")
         if let tempBasal { debug(.watch, "Untethered: temp basal \(tempBasal.unitsPerHour) U/h handed to the watch") }
-        return UntetheredHandover(pumpConfiguration: configuration, tempBasal: tempBasal)
+        return UntetheredHandover(pumpConfiguration: configuration, tempBasal: tempBasal, tempEndedAt: handed?.endedAt)
     }
 
     // MARK: - Taking the pump back

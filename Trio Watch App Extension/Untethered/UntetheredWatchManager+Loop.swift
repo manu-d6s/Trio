@@ -1101,7 +1101,7 @@ extension UntetheredWatchManager {
                copyUnits: copy.deliveredUnits,
                copyAt: copy.asOf,
                takeoverAt: start?.date,
-               releasedAt: data.handover?.committedAt,
+               tempEndedAt: data.handover?.tempEndedAt,
                history: history
            )
         {
