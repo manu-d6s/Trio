@@ -170,6 +170,9 @@ struct UntetheredHandover: Codable, Equatable {
     /// When the phone sent the commit, by its clock: with the deadline, the watch logs how far the two clocks and the
     /// delivery put it from the phone's view, should a start ever fail at the edge of the lease.
     var committedAt: Date? = nil
+    /// When the phone's cancel of the temp basal running at its release went through; nil when no temp ran or the
+    /// cancel failed.
+    var tempEndedAt: Date? = nil
 }
 
 /// A temp basal handed over: the side letting go cancels it, so its record ends where the pod stopped it; the side
@@ -205,13 +208,13 @@ extension PumpManager {
     func handOverTempBasal(
         scheduledRate: Decimal,
         cancellingHigh: Bool
-    ) async -> (resume: UntetheredTempBasal?, leftRunning: UntetheredTempBasal?) {
-        guard case let .tempBasal(dose) = status.basalDeliveryState, dose.endDate > Date() else { return (nil, nil) }
+    ) async -> (resume: UntetheredTempBasal?, leftRunning: UntetheredTempBasal?, endedAt: Date?) {
+        guard case let .tempBasal(dose) = status.basalDeliveryState, dose.endDate > Date() else { return (nil, nil, nil) }
         let temp = UntetheredTempBasal(unitsPerHour: dose.unitsPerHour, endsAt: dose.endDate, syncIdentifier: dose.syncIdentifier)
         let isHigh = temp.isHigh(scheduledRate: scheduledRate)
-        if isHigh, !cancellingHigh { return (nil, temp) }
-        guard await cancelTempBasal() == nil else { return (nil, nil) }
-        return (isHigh ? nil : temp, nil)
+        if isHigh, !cancellingHigh { return (nil, temp, nil) }
+        guard await cancelTempBasal() == nil else { return (nil, nil, nil) }
+        return (isHigh ? nil : temp, nil, Date())
     }
 
     /// Cancels whatever temp basal the pod runs, one this controller set or another's.

@@ -1035,6 +1035,12 @@ final class BaseAPSManager: APSManager, Injectable {
             throw APSError.apsError(message: "Pump not set")
         }
 
+        // a watch mode start can begin after the loop passed its check
+        guard UntetheredGate.phoneMayDose else {
+            info(.loop, "Determination not enacted: the watch is taking over the pump")
+            return false
+        }
+
         if pump.status.pumpStatus.suspended {
             info(.loop, "Determination not enacted: pump suspended")
             return false
@@ -1058,6 +1064,10 @@ final class BaseAPSManager: APSManager, Injectable {
            UntetheredGate.watchRecordsMissing
         {
             info(.loop, "SMB \(smb) U not given: the watch's records aren't in yet (untethered)")
+        } else if let smb = smbToDeliver, smb.compare(NSDecimalNumber(value: 0)) == .orderedDescending,
+                  !UntetheredGate.phoneMayDose
+        {
+            info(.loop, "SMB \(smb) U not given: the watch is taking over the pump")
         } else if let smb = smbToDeliver, smb.compare(NSDecimalNumber(value: 0)) == .orderedDescending {
             try await performBolus(pump: pump, smbToDeliver: smb)
             PhoneLastDose.note()
