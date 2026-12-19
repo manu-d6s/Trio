@@ -13,7 +13,7 @@
 [submodule "G7SensorKit"]
 	path = G7SensorKit
 	url = https://github.com/manu-d6s/G7SensorKit.git
-	branch = g7-jpake-checks
+	branch = next-sensor-page-build
 [submodule "MinimedKit"]
 	path = MinimedKit
 	url = https://github.com/loopandlearn/MinimedKit.git
