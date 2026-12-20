@@ -159,7 +159,7 @@ jobs:
             -scheme "Trio Tests" \
             -onlyUsePackageVersionsFromResolvedFile || _rc=$?
           echo "Resolve packages|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
-          exit ${_rc:-0}
+          exit "${_rc:-0}"
 
       - name: Build for testing
         timeout-minutes: 90
@@ -287,7 +287,7 @@ jobs:
             -parallel-testing-enabled NO \
             2>&1 | tee xcodebuild.log || _rc=$?
           echo "Run tests|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
-          exit ${_rc:-0}
+          exit "${_rc:-0}"
 
       - name: Shut down simulator
         if: always()
@@ -304,11 +304,11 @@ jobs:
           case "${{ steps.run_tests.outcome }}" in
             success)
               echo "::notice title=Unit Tests Passed::✅ All tests passed"
-              echo "✅ All tests passed" >> $GITHUB_STEP_SUMMARY
+              echo "✅ All tests passed" >> "$GITHUB_STEP_SUMMARY"
               ;;
             skipped)
               echo "::warning title=Unit Tests Skipped::Test phase did not run"
-              echo "⚠️ Tests did not run. Check the preceding steps." >> $GITHUB_STEP_SUMMARY
+              echo "⚠️ Tests did not run. Check the preceding steps." >> "$GITHUB_STEP_SUMMARY"
               ;;
             *)
               echo "::error title=Unit Tests Failed::xcodebuild test phase failed"
@@ -327,7 +327,7 @@ jobs:
                 grep -nE "Testing failed:|\*\* TEST.*FAILED|Fatal error|[Cc]rash|Restarting after unexpected exit|could not be launched|Application Group|containerURL|entitlement|Sandbox" xcodebuild.log 2>/dev/null | tail -n 40 \
                   || echo "(no indicators matched — download the xcodebuild-test-log artifact)"
                 echo '```'
-              } >> $GITHUB_STEP_SUMMARY
+              } >> "$GITHUB_STEP_SUMMARY"
               ;;
           esac
 
