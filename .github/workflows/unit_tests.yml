@@ -149,11 +149,16 @@ jobs:
       # rest of the job, so the log shows what uses the CPU after the boot.
       - name: Start CPU sampler
         run: |
-          nohup bash -c 'while :; do
-            echo "=== $(date -u +%H:%M:%S) load $(sysctl -n vm.loadavg)"
-            ps -Ao pcpu=,rss=,comm= -r | head -12 | awk "{printf \"  %6s%% %7dMB  %s\n\", \$1, \$2/1024, \$3}"
+          cat > "$RUNNER_TEMP/sampler.sh" <<'EOF'
+          while :; do
+            echo "=== $(date -u +%H:%M:%S) load $(sysctl -n vm.loadavg) procs $(ps -A | wc -l | tr -d ' ') swap $(sysctl -n vm.swapusage | awk '{print $6}') $(memory_pressure -Q 2>/dev/null | tail -1)"
+            ps -Ao pcpu=,rss=,ucomm= -r | head -15 | awk '{printf "  %6s%% %6dMB  %s\n", $1, $2/1024, $3}'
+            echo "  top by memory:"
+            ps -Ao rss=,ucomm= -m | head -6 | awk '{printf "  %6dMB  %s\n", $1/1024, $2}'
             sleep 30
-          done' > "$RUNNER_TEMP/cpu-samples.txt" 2>&1 &
+          done
+          EOF
+          nohup bash "$RUNNER_TEMP/sampler.sh" > "$RUNNER_TEMP/cpu-samples.txt" 2>&1 &
           echo "sampler started"
 
       # Explicit resolve so the build can run with automatic resolution off.
@@ -299,6 +304,11 @@ jobs:
       # a test-host launch failure exits 65 without a "Failing tests:" section,
       # so the old heuristic reported a false pass. On failure, surface the
       # named failures AND crash/launch/entitlement indicators.
+      - name: Shut down simulator
+        if: always()
+        timeout-minutes: 10
+        run: xcrun simctl shutdown all || true
+
       - name: Annotate test results
         if: always()
         run: |
