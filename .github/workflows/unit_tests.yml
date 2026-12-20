@@ -92,6 +92,9 @@ jobs:
       - name: Select Xcode version
         run: sudo xcode-select -s /Applications/Xcode_27.0.app/Contents/Developer
 
+      - name: Turn off Spotlight indexing on the runner (TEMP experiment)
+        run: sudo mdutil -a -i off || true
+
       - name: Checkout code
         uses: actions/checkout@v5
         with:
@@ -274,6 +277,17 @@ jobs:
           _start=$(date +%s)
           xcrun simctl bootstatus "$SIM_UDID" -b
           echo "Boot simulator|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
+
+      - name: Trim simulator services (TEMP experiment)
+        timeout-minutes: 15
+        run: |
+          system_profiler SPDisplaysDataType 2>/dev/null | sed -n '1,25p' || true
+          xcrun simctl spawn "$SIM_UDID" launchctl list > "$RUNNER_TEMP/sim-launchctl.txt" 2>&1 || true
+          echo "sim launchd jobs: $(wc -l < "$RUNNER_TEMP/sim-launchctl.txt")"
+          grep -iE 'poster|widget|siri|screentime|spotlight|photoanalysis|mediaanalysis|suggest|weather|tips|triald|modelcatalog|news|stocks|knowledge|biome|generative' "$RUNNER_TEMP/sim-launchctl.txt" | awk '{print $3}' > "$RUNNER_TEMP/trim.txt" || true
+          echo "removing $(wc -l < "$RUNNER_TEMP/trim.txt") jobs"
+          while read -r l; do xcrun simctl spawn "$SIM_UDID" launchctl remove "$l" >/dev/null 2>&1 && echo "removed $l" || echo "failed $l"; done < "$RUNNER_TEMP/trim.txt"
+          cat "$RUNNER_TEMP/sim-launchctl.txt" | awk '{print $3}' | sort | tr '\n' ' ' | head -c 20000; echo
 
       # Run from the .xctestrun file build-for-testing wrote, not the
       # workspace: xcodebuild then skips loading the workspace and resolving
