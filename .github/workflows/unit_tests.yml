@@ -4,6 +4,10 @@ name: zzz [DO NOT RUN] Automated unit tests
 # Triggers, the paths-ignore filter and concurrency are handled by the caller.
 on:
   workflow_call:
+  # TEMP fork-only trigger for testing the simulator workaround.
+  push:
+    branches:
+      - ci-sim-*
 
 jobs:
   algorithm-package:
@@ -70,7 +74,6 @@ jobs:
   test:
     name: Run Unit Tests
     runs-on: xcode-27
-    if: github.repository_owner == 'nightscout'
 
     env:
       DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=27.0"
