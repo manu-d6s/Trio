@@ -92,6 +92,9 @@ jobs:
       - name: Select Xcode version
         run: sudo xcode-select -s /Applications/Xcode_27.0.app/Contents/Developer
 
+      - name: Turn off Spotlight indexing on the runner (TEMP experiment)
+        run: sudo mdutil -a -i off || true
+
       - name: Checkout code
         uses: actions/checkout@v5
         with:
