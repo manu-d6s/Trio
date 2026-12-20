@@ -147,6 +147,19 @@ jobs:
           ')
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
 
+      # TEMP diagnostic sampler.
+      - name: Start sampler
+        run: |
+          cat > "$RUNNER_TEMP/sampler.sh" <<'EOF'
+          while :; do
+            st=$(ps -Ao state= | cut -c1 | sort | uniq -c | awk '{printf "%s%s ", $2, $1}')
+            echo "=== $(date -u +%H:%M:%S) load $(sysctl -n vm.loadavg) procs $(ps -A | wc -l | tr -d ' ') states $st freeMB $(vm_stat | awk '/Pages free/{f=$3} /Pages speculative/{s=$3} END{printf "%d", (f+s)*16384/1048576}') disk $(iostat -d -K -c 2 -w 1 | tail -1 | awk '{printf "%sMB/s %stps", $3, $2}')"
+            ps -Ao pcpu=,ucomm= -r | head -8 | awk '{printf "  %6s%%  %s\n", $1, $2}'
+            sleep 30
+          done
+          EOF
+          nohup bash "$RUNNER_TEMP/sampler.sh" > "$RUNNER_TEMP/samples.txt" 2>&1 &
+
       # Explicit resolve so the build can run with automatic resolution off.
       # No-op when DerivedData restored warm; pinned versions only, no network
       # churn. Checkouts land in the default location inside DerivedData
@@ -336,6 +349,10 @@ jobs:
 
       # Per-phase wall-clock + cache signals, written to the run SUMMARY panel
       # (not the step log). On a failed build only the phases that ran appear.
+      - name: Show samples
+        if: always()
+        run: cat "$RUNNER_TEMP/samples.txt" || true
+
       - name: Benchmark summary
         if: always()
         run: |
