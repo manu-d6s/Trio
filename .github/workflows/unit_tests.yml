@@ -132,12 +132,14 @@ jobs:
 
       # Pick the simulator now but boot it only right before the tests: on
       # xcode-27 image 20261216.0451 a booted simulator overloads the runner
-      # and stalls everything after it (actions/runner-images#15553).
+      # and stalls everything after it (actions/runner-images#15553). The
+      # iOS 27.2 runtime gets the test host to its first test much faster
+      # than the image's iOS 27.0 disk image.
       - name: Pick simulator
         run: |
           UDID=$(xcrun simctl list -j devices available | python3 -c '
           import json, sys
-          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
+          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-2"]
           print(next(d["udid"] for d in devices if d["name"] == "iPhone 17"))
           ')
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
@@ -256,20 +258,33 @@ jobs:
           xcrun simctl bootstatus "$SIM_UDID" -b
           echo "Boot simulator|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
 
+      # Run from the .xctestrun file build-for-testing wrote, not the
+      # workspace: xcodebuild then skips loading the workspace and resolving
+      # the package graph again, which takes many minutes once the simulator
+      # is up. The file carries the scheme's test settings (TZ included).
       - name: Run tests
         id: run_tests
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: |
           set -o pipefail
           _start=$(date +%s)
+          XCTESTRUN=$(ls -t "$HOME"/Library/Developer/Xcode/DerivedData/*/Build/Products/*.xctestrun 2>/dev/null | head -1)
+          if [ -z "$XCTESTRUN" ]; then echo "::error::No .xctestrun file found"; exit 1; fi
+          echo "Using $XCTESTRUN"
           xcodebuild test-without-building \
-            -workspace Trio.xcworkspace \
-            -scheme "Trio Tests" \
+            -xctestrun "$XCTESTRUN" \
             -destination "id=$SIM_UDID" \
             -parallel-testing-enabled NO \
             2>&1 | tee xcodebuild.log || _rc=$?
           echo "Run tests|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
           exit ${_rc:-0}
+
+      # Shut the simulator down as soon as the tests are done; while it runs,
+      # even the upload and summary steps below crawl.
+      - name: Shut down simulator
+        if: always()
+        timeout-minutes: 10
+        run: xcrun simctl shutdown all || true
 
       # Report the ACTUAL xcodebuild test outcome, not a grep guess. A crash or
       # a test-host launch failure exits 65 without a "Failing tests:" section,
