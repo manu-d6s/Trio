@@ -145,6 +145,17 @@ jobs:
           ')
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
 
+      # DIAGNOSTIC: sample load and the busiest processes every 30 s for the
+      # rest of the job, so the log shows what uses the CPU after the boot.
+      - name: Start CPU sampler
+        run: |
+          nohup bash -c 'while :; do
+            echo "=== $(date -u +%H:%M:%S) load $(sysctl -n vm.loadavg)"
+            ps -Ao pcpu=,rss=,comm= -r | head -12 | awk "{printf \"  %6s%% %7dMB  %s\n\", \$1, \$2/1024, \$3}"
+            sleep 30
+          done' > "$RUNNER_TEMP/cpu-samples.txt" 2>&1 &
+          echo "sampler started"
+
       # Explicit resolve so the build can run with automatic resolution off.
       # No-op when DerivedData restored warm; pinned versions only, no network
       # churn. Checkouts land in the default location inside DerivedData
@@ -252,6 +263,13 @@ jobs:
           path: ~/Library/Developer/Xcode/DerivedData
           key: ${{ runner.os }}-xcode27.0-dd-${{ hashFiles('**/Package.resolved', '.submodule-status') }}-${{ github.sha }}
 
+      - name: Prepare simulator runtime cache
+        timeout-minutes: 30
+        run: |
+          _start=$(date +%s)
+          xcrun simctl runtime dyld_shared_cache update --all
+          echo "dyld cache update|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
+
       - name: Boot simulator
         timeout-minutes: 20
         run: |
@@ -265,9 +283,12 @@ jobs:
         run: |
           set -o pipefail
           _start=$(date +%s)
+          XCTESTRUN=$(find ~/Library/Developer/Xcode/DerivedData -path '*/Build/Products/*' -name '*.xctestrun' -maxdepth 5 -print0 | xargs -0 ls -t | head -1)
+          echo "xctestrun: $XCTESTRUN"
+          plutil -p "$XCTESTRUN" | grep -E '"TZ"' || echo "TZ not in xctestrun"
+          export TEST_RUNNER_TZ=Europe/Berlin
           xcodebuild test-without-building \
-            -workspace Trio.xcworkspace \
-            -scheme "Trio Tests" \
+            -xctestrun "$XCTESTRUN" \
             -destination "id=$SIM_UDID" \
             -parallel-testing-enabled NO \
             2>&1 | tee xcodebuild.log || _rc=$?
@@ -318,6 +339,10 @@ jobs:
           name: xcodebuild-test-log
           path: xcodebuild.log
           if-no-files-found: ignore
+
+      - name: Show CPU samples
+        if: always()
+        run: cat "$RUNNER_TEMP/cpu-samples.txt" || true
 
       # Per-phase wall-clock + cache signals, written to the run SUMMARY panel
       # (not the step log). On a failed build only the phases that ran appear.
