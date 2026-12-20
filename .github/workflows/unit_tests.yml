@@ -268,12 +268,7 @@ jobs:
           path: ~/Library/Developer/Xcode/DerivedData
           key: ${{ runner.os }}-xcode27.0-dd-${{ hashFiles('**/Package.resolved', '.submodule-status') }}-${{ github.sha }}
 
-      - name: Boot simulator
-        timeout-minutes: 20
-        run: |
-          _start=$(date +%s)
-          xcrun simctl bootstatus "$SIM_UDID" -b
-          echo "Boot simulator|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
+      # TEMP variant: no separate boot; xcodebuild boots the simulator itself.
 
       # Run from the .xctestrun file build-for-testing wrote, not the
       # workspace: xcodebuild then skips loading the workspace and resolving
