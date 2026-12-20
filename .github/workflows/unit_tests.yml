@@ -4,6 +4,8 @@ name: zzz [DO NOT RUN] Automated unit tests
 # Triggers, the paths-ignore filter and concurrency are handled by the caller.
 on:
   workflow_call:
+  push:
+    branches: [ci-sim-*]
 
 jobs:
   algorithm-package:
@@ -70,11 +72,10 @@ jobs:
   test:
     name: Run Unit Tests
     runs-on: xcode-27
-    if: github.repository_owner == 'nightscout'
+    if: github.repository == 'manu-d6s/Trio'
 
     env:
-      # Build for a generic simulator so the build never needs (or waits on)
-      # a real device; the tests run on the simulator picked by UDID below.
+      # The build needs only the simulator SDK. Tests target a device by UDID.
       BUILD_DESTINATION: "generic/platform=iOS Simulator"
       # Default DerivedData location — deliberately OUTSIDE the repo working
       # tree. The Swiftformat build phase formats "${SRCROOT}", so anything
@@ -130,15 +131,17 @@ jobs:
       - name: List available simulators
         run: xcrun simctl list devices available
 
-      # Pick the simulator now but boot it only right before the tests: on
-      # xcode-27 image 20261216.0451 a booted simulator overloads the runner
-      # and stalls everything after it (actions/runner-images#15553).
+      # Check availability early. A booted simulator can stall the runner,
+      # so keep it shut down through package resolution, build and caching.
       - name: Pick simulator
         run: |
           UDID=$(xcrun simctl list -j devices available | python3 -c '
           import json, sys
-          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
-          print(next(d["udid"] for d in devices if d["name"] == "iPhone 17"))
+          devices = json.load(sys.stdin)["devices"].get("com.apple.CoreSimulator.SimRuntime.iOS-27-2", [])
+          udid = next((d["udid"] for d in devices if d["name"] == "iPhone 17"), None)
+          if not udid:
+              sys.exit("No available iPhone 17 simulator on iOS 27.2")
+          print(udid)
           ')
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
 
@@ -147,6 +150,7 @@ jobs:
       # churn. Checkouts land in the default location inside DerivedData
       # (out of SRCROOT), not in the working tree.
       - name: Resolve Swift packages
+        timeout-minutes: 30
         run: |
           set -o pipefail
           _start=$(date +%s)
@@ -161,6 +165,9 @@ jobs:
         timeout-minutes: 90
         run: |
           set -o pipefail
+          # Discard cached test manifests so only this build can supply one.
+          DD="$HOME/Library/Developer/Xcode/DerivedData"
+          rm -f "$DD"/Trio-*/Build/Products/"Trio Tests_"*iphonesimulator*.xctestrun
           _start=$(date +%s)
           xcodebuild build-for-testing \
             -workspace Trio.xcworkspace \
@@ -179,7 +186,15 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="" \
             | tee xcodebuild-build.log || _rc=$?
           echo "Build for testing|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
-          exit ${_rc:-0}
+          if [ "${_rc:-0}" -ne 0 ]; then exit "$_rc"; fi
+
+          shopt -s nullglob
+          manifests=("$DD"/Trio-*/Build/Products/"Trio Tests_"*iphonesimulator*.xctestrun)
+          if [ "${#manifests[@]}" -ne 1 ]; then
+            echo "::error::Expected one Trio Tests simulator .xctestrun, found ${#manifests[@]}"
+            exit 1
+          fi
+          echo "XCTESTRUN=${manifests[0]}" >> "$GITHUB_ENV"
         # Ad-hoc simulator signing (CODE_SIGN_IDENTITY="-"): applies the app's
         # entitlements — notably the App Group — WITHOUT any Apple Developer
         # credentials, so the test host can resolve its shared container at
@@ -256,20 +271,28 @@ jobs:
           xcrun simctl bootstatus "$SIM_UDID" -b
           echo "Boot simulator|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
 
+      # Use the built test manifest so xcodebuild skips workspace loading
+      # and package resolution while the simulator is running.
       - name: Run tests
         id: run_tests
-        timeout-minutes: 30
+        timeout-minutes: 45
+        env:
+          TEST_RUNNER_TZ: Europe/Berlin
         run: |
           set -o pipefail
           _start=$(date +%s)
           xcodebuild test-without-building \
-            -workspace Trio.xcworkspace \
-            -scheme "Trio Tests" \
+            -xctestrun "$XCTESTRUN" \
             -destination "id=$SIM_UDID" \
             -parallel-testing-enabled NO \
             2>&1 | tee xcodebuild.log || _rc=$?
           echo "Run tests|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
           exit ${_rc:-0}
+
+      - name: Shut down simulator
+        if: always()
+        timeout-minutes: 10
+        run: xcrun simctl shutdown all || echo "::warning::Simulator shutdown failed"
 
       # Report the ACTUAL xcodebuild test outcome, not a grep guess. A crash or
       # a test-host launch failure exits 65 without a "Failing tests:" section,
@@ -284,11 +307,11 @@ jobs:
               echo "✅ All tests passed" >> $GITHUB_STEP_SUMMARY
               ;;
             skipped)
-              echo "::warning title=Unit Tests Skipped::Test phase did not run (build failed earlier)"
-              echo "⚠️ Tests did not run — the build failed before this step." >> $GITHUB_STEP_SUMMARY
+              echo "::warning title=Unit Tests Skipped::Test phase did not run"
+              echo "⚠️ Tests did not run. Check the preceding steps." >> $GITHUB_STEP_SUMMARY
               ;;
             *)
-              echo "::error title=Unit Tests Failed::xcodebuild test phase failed (exit 65)"
+              echo "::error title=Unit Tests Failed::xcodebuild test phase failed"
               {
                 echo "## ❌ Test phase failed"
                 echo ""
