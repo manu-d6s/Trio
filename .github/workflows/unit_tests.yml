@@ -278,6 +278,9 @@ jobs:
           xcrun simctl bootstatus "$SIM_UDID" -b
           echo "Boot simulator|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
 
+      - name: Let the simulator settle (TEMP control)
+        run: sleep 300
+
       # Run from the .xctestrun file build-for-testing wrote, not the
       # workspace: xcodebuild then skips loading the workspace and resolving
       # the package graph again, which takes many minutes once the simulator
