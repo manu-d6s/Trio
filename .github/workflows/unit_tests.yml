@@ -278,6 +278,18 @@ jobs:
           xcrun simctl bootstatus "$SIM_UDID" -b
           echo "Boot simulator|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
 
+      - name: Settle, then reboot the simulator (TEMP experiment)
+        timeout-minutes: 30
+        run: |
+          sleep 300
+          echo "device data size: $(du -sh "$HOME/Library/Developer/CoreSimulator/Devices/$SIM_UDID/data" | cut -f1)"
+          echo "load before shutdown: $(sysctl -n vm.loadavg)"
+          _s=$(date +%s); xcrun simctl shutdown "$SIM_UDID"; echo "shutdown took $(( $(date +%s) - _s ))s"
+          sleep 20
+          echo "load after shutdown: $(sysctl -n vm.loadavg)"
+          _s=$(date +%s); xcrun simctl bootstatus "$SIM_UDID" -b >/dev/null; echo "second boot took $(( $(date +%s) - _s ))s"
+          for i in 1 2 3 4 5 6; do sleep 30; echo "  +$((i*30))s after second boot: load $(sysctl -n vm.loadavg) runnable $(ps -Ao state= | grep -c '^R')"; done
+
       # Run from the .xctestrun file build-for-testing wrote, not the
       # workspace: xcodebuild then skips loading the workspace and resolving
       # the package graph again, which takes many minutes once the simulator
