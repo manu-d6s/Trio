@@ -155,6 +155,7 @@ jobs:
             st=$(ps -Ao state= | cut -c1 | sort | uniq -c | awk '{printf "%s%s ", $2, $1}')
             echo "=== $(date -u +%H:%M:%S) load $(sysctl -n vm.loadavg) procs $(ps -A | wc -l | tr -d ' ') states $st freeMB $(vm_stat | awk '/Pages free/{f=$3} /Pages speculative/{s=$3} END{printf "%d", (f+s)*16384/1048576}') disk $(iostat -d -K -c 2 -w 1 | tail -1 | awk '{printf "%sMB/s %stps", $3, $2}')"
             ps -Ao pcpu=,ucomm= -r | head -8 | awk '{printf "  %6s%%  %s\n", $1, $2}'
+            echo "  runnable by name: $(ps -Ao state=,ucomm= | awk '$1 ~ /^R/ {print $2}' | sort | uniq -c | sort -rn | head -12 | awk '{printf "%s:%s ", $2, $1}')"
             sleep 30
           done
           EOF
@@ -349,6 +350,10 @@ jobs:
 
       # Per-phase wall-clock + cache signals, written to the run SUMMARY panel
       # (not the step log). On a failed build only the phases that ran appear.
+      - name: Show sim process CPU time
+        if: always()
+        run: ps -Ao state,time,pcpu,ucomm | sort -k2 -r | head -60 || true
+
       - name: Show samples
         if: always()
         run: cat "$RUNNER_TEMP/samples.txt" || true
