@@ -136,6 +136,11 @@ jobs:
       # Pick the simulator now but boot it only right before the tests: on
       # xcode-27 image 20261216.0451 a booted simulator overloads the runner
       # and stalls everything after it (actions/runner-images#15553).
+      - name: Show simulator runtimes and mounts
+        run: |
+          xcrun simctl runtime list -v || true
+          mount | grep -i coresimulator || true
+
       - name: Pick simulator
         run: |
           UDID=$(xcrun simctl list -j devices available | python3 -c '
@@ -151,7 +156,7 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/sampler.sh" <<'EOF'
           while :; do
-            echo "=== $(date -u +%H:%M:%S) load $(sysctl -n vm.loadavg) procs $(ps -A | wc -l | tr -d ' ') swap $(sysctl -n vm.swapusage | awk '{print $6}') $(memory_pressure -Q 2>/dev/null | tail -1)"
+            echo "=== $(date -u +%H:%M:%S) load $(sysctl -n vm.loadavg) procs $(ps -A | wc -l | tr -d ' ') swap $(sysctl -n vm.swapusage | awk '{print $6}') freeMB $(vm_stat | awk '/Pages free/{f=$3} /Pages speculative/{s=$3} END{printf "%d", (f+s)*16384/1048576}') disk $(iostat -d -K -c 2 -w 1 | tail -1 | awk '{printf "%sMB/s %stps", $3, $2}')"
             ps -Ao pcpu=,rss=,ucomm= -r | head -15 | awk '{printf "  %6s%% %6dMB  %s\n", $1, $2/1024, $3}'
             echo "  top by memory:"
             ps -Ao rss=,ucomm= -m | head -6 | awk '{printf "  %6dMB  %s\n", $1/1024, $2}'
