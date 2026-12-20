@@ -275,6 +275,14 @@ jobs:
         timeout-minutes: 20
         run: |
           _start=$(date +%s)
+          xcrun simctl boot "$SIM_UDID"
+          # TEMP experiment: stop non-essential iOS services right away, in parallel.
+          for l in com.apple.modelcatalogd com.apple.knowledgeconstructiond com.apple.biomed com.apple.tipsd com.apple.PosterBoard com.apple.mediaanalysisd.service com.apple.ScreenTimeAgent com.apple.contacts.postersyncd com.apple.triald com.apple.siri.context.service com.apple.weatherd com.apple.generativeexperiencesd com.apple.ScreenTimeSettingsAgent com.apple.siri.acousticsignature com.apple.AutoFillSuggestions com.apple.siriactionsd com.apple.spotlightknowledged com.apple.siriknowledged com.apple.photoanalysisd com.apple.suggestd com.apple.GenerativeFunctions.agentstored com.apple.siriinferenced com.apple.corespotlightservice com.apple.mediaanalysisd com.apple.biomesyncd com.apple.spotlightknowledged.updater com.apple.sirittsd com.apple.newsd; do
+            ( xcrun simctl spawn "$SIM_UDID" launchctl disable "system/$l" >/dev/null 2>&1
+              xcrun simctl spawn "$SIM_UDID" launchctl remove "$l" >/dev/null 2>&1 && echo "removed $l" || echo "not removed $l" ) &
+          done
+          wait
+          echo "trim done after $(( $(date +%s) - _start ))s"
           xcrun simctl bootstatus "$SIM_UDID" -b
           echo "Boot simulator|$(( $(date +%s) - _start ))" >> "$GITHUB_WORKSPACE/.timings"
 
