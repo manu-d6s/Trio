@@ -268,6 +268,16 @@ jobs:
           path: ~/Library/Developer/Xcode/DerivedData
           key: ${{ runner.os }}-xcode27.0-dd-${{ hashFiles('**/Package.resolved', '.submodule-status') }}-${{ github.sha }}
 
+      # A device that has booted once before skips most first-boot work, so keep
+      # one warmed device's data in the cache. The image's preinstalled device
+      # has the same UDID on every runner.
+      - name: Restore warmed simulator
+        id: sim-restore
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/Library/Developer/CoreSimulator/Devices/${{ env.SIM_UDID }}/data
+          key: sim-warm-v1-${{ env.SIM_UDID }}
+
       - name: Boot simulator
         timeout-minutes: 20
         run: |
@@ -298,10 +308,26 @@ jobs:
 
       # Shut the simulator down as soon as the tests are done; while it runs,
       # even the upload and summary steps below crawl.
+      - name: Let first-boot work finish before caching the device
+        if: steps.sim-restore.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        run: |
+          for i in $(seq 1 24); do
+            r=$(ps -Ao state= | grep -c '^R'); echo "+$((i*20))s runnable $r load $(sysctl -n vm.loadavg)"
+            [ "$r" -lt 15 ] && break; sleep 20
+          done
+
       - name: Shut down simulator
         if: always()
         timeout-minutes: 10
         run: xcrun simctl shutdown all || true
+
+      - name: Save warmed simulator
+        if: steps.sim-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/Library/Developer/CoreSimulator/Devices/${{ env.SIM_UDID }}/data
+          key: sim-warm-v1-${{ env.SIM_UDID }}
 
       # Report the ACTUAL xcodebuild test outcome, not a grep guess. A crash or
       # a test-host launch failure exits 65 without a "Failing tests:" section,
