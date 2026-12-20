@@ -145,6 +145,8 @@ jobs:
           devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-2"]
           print(next(d["udid"] for d in devices if d["name"] == "iPhone 17"))
           ')
+          # TEMP variant: use a freshly created device instead of the image's.
+          UDID=$(xcrun simctl create "CI iPhone 17" "iPhone 17" com.apple.CoreSimulator.SimRuntime.iOS-27-2)
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
 
       # TEMP diagnostic sampler.
