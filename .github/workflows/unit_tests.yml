@@ -408,4 +408,4 @@ jobs:
             cc_size=$(du -sh "$DD/CompilationCache.noindex" 2>/dev/null | cut -f1 || echo "absent")
             echo "- DerivedData size (post-trim): \`${dd_size}\`"
             echo "- CompilationCache.noindex size: \`${cc_size}\` (grows across runs as the Xcode cache warms up)"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } >> "$GITHUB_STEP_SUMMARY"# r6 warm run 2
