@@ -38,7 +38,7 @@ import WidgetKit
     var cob: String? = "--"
     var iob: String? = "--"
     var lastLoopTime: String? = "--"
-    /// When the phone last looped; the watch ages it itself.
+    /// Last completed loop on the phone or, in watch mode, on the watch.
     var lastLoopDate: Date?
     var overridePresets: [OverridePresetWatch] = []
     var tempTargetPresets: [TempTargetPresetWatch] = []
@@ -1012,15 +1012,15 @@ import WidgetKit
     /// Applies all pending data to the watch state in one shot
     private func finalizePendingData() {
         finalizeWorkItem = nil
-        guard !pendingData.isEmpty else {
-            // If we have no actual data, just end syncing
+        // The watch may have taken over during the debounce.
+        guard !pendingData.isEmpty, !UntetheredWatchManager.shared.isActive else {
+            pendingData.removeAll()
             DispatchQueue.main.async {
                 self.showSyncingAnimation = false
             }
             return
         }
 
-        // Actually set your main UI properties here
         processRawDataForWatchState(pendingData)
 
         // Clear
@@ -1467,6 +1467,8 @@ import WidgetKit
     /// phone's; otherwise the phone's readings stand as sent. The chart is the watch's own readings, the phone's where
     /// the watch has none. Idempotent: built each time from the phone's copy and the watch's own.
     private func applyOwnOverlay(now: Date = Date()) {
+        // In watch mode the session publishes its own readings, including on a wrist raise.
+        guard !UntetheredWatchManager.shared.isActive else { return }
         // the watch's own reading gives way to the phone's once it is no longer fresh
         defer {
             scheduleOwnReadingExpiry(now: now)
@@ -1616,32 +1618,47 @@ extension WatchState {
         lastSavedComplicationState = saved
     }
 
-    /// The reading the glucose bubble shows, whichever source it is from.
-    private var shownReading: (date: Date, glucose: Double)? {
-        if newestReadingIsOwn, let own = ownReadings.last, let value = own.glucose ?? own.sgv {
+    func applyUntetheredLoop(_ determination: Determination?, lastLoop: Date?, now: Date = Date()) {
+        iob = determination?.iob.map { String(format: "%.2f", NSDecimalNumber(decimal: $0).doubleValue) }
+        cob = determination?.cob.map { $0.formatted(.number.precision(.fractionLength(0))) }
+        lastLoopDate = lastLoop
+        // The same rounding as the phone's loop ring.
+        lastLoopTime = lastLoop.map {
+            let minutes = Int((now.timeIntervalSince($0) - 30) / 60) + 1
+            return minutes > 1440 ? "--" : "\(minutes) min"
+        } ?? "--"
+    }
+
+    /// The session owns the chart in watch mode. The direct reader may still hold a sample from the handover.
+    private func shownReading(untethered: Bool) -> (date: Date, glucose: Double)? {
+        if !untethered, newestReadingIsOwn, let own = ownReadings.last, let value = own.glucose ?? own.sgv {
             return (own.dateString, glucoseRange.display(value))
         }
         return glucoseValues.last.map { ($0.date, $0.glucose) }
     }
 
-    private func saveComplicationSnapshot() {
-        guard let latestReading = shownReading else { return }
-        let snapshot = complicationSnapshot(readingDate: latestReading.date, glucoseValue: latestReading.glucose)
-        guard snapshot != lastSavedComplicationState else { return }
+    func saveComplicationSnapshot(untetheredRange: WatchGlucoseRange? = nil) {
+        guard let snapshot = complicationSnapshot(untetheredRange: untetheredRange),
+              snapshot != lastSavedComplicationState
+        else { return }
         do {
             try ComplicationStore.save(snapshot)
             lastSavedComplicationState = snapshot
             reloadInstalledComplications()
-            let readingAge = Int(Date().timeIntervalSince(latestReading.date) / 60)
+            let readingAge = Int(Date().timeIntervalSince(snapshot.date) / 60)
             WatchLogger.shared.info(.data, "Complication snapshot saved, reading \(readingAge) min old")
         } catch {
             WatchLogger.shared.warning(.data, "Complication snapshot not saved", error: error)
         }
     }
 
-    private func complicationSnapshot(readingDate: Date, glucoseValue: Double) -> ComplicationState {
-        ComplicationState(
-            date: readingDate,
+    func complicationSnapshot(untetheredRange: WatchGlucoseRange? = nil) -> ComplicationState? {
+        guard let reading = shownReading(untethered: untetheredRange != nil) else { return nil }
+        let range = untetheredRange ?? glucoseRange
+        // Watch mode updates the screen every minute. The face calculates the age from the loop date.
+        let loopTime = untetheredRange == nil ? lastLoopTime : nil
+        return ComplicationState(
+            date: reading.date,
             glucose: currentGlucose,
             // the bubble's color is white in range; the complication colors every reading
             glucoseColorHex: glucoseValues.last?.color.toHexString() ?? currentGlucoseColorString,
@@ -1649,23 +1666,23 @@ extension WatchState {
             delta: ComplicationState.presentOrMissing(delta),
             iob: ComplicationState.presentOrMissing(iob),
             cob: ComplicationState.presentOrMissing(cob),
-            lastLoopTime: ComplicationState.presentOrMissing(lastLoopTime),
+            lastLoopTime: ComplicationState.presentOrMissing(loopTime),
             cornerValue: complicationCornerValue,
             secondaryValue: complicationSecondaryValue,
             staleMinutes: complicationStaleMinutes,
             colorMode: complicationColorMode,
-            units: glucoseRange.isMmol ? GlucoseUnits.mmolL.rawValue : GlucoseUnits.mgdL.rawValue,
-            glucoseValue: glucoseValue,
-            history: complicationHistory(until: readingDate),
+            units: range.isMmol ? GlucoseUnits.mmolL.rawValue : GlucoseUnits.mgdL.rawValue,
+            glucoseValue: reading.glucose,
+            history: complicationHistory(until: reading.date),
             loopDate: lastLoopDate,
-            limits: complicationLimits,
+            limits: complicationLimits(untetheredRange: untetheredRange),
             ringStops: complicationRingStops.isEmpty ? nil : complicationRingStops
         )
     }
 
-    private var complicationLimits: ClosedRange<Double>? {
-        if let low = lowGlucoseLimit, let high = highGlucoseLimit, low < high { return low ... high }
-        let range = glucoseRange
+    private func complicationLimits(untetheredRange: WatchGlucoseRange?) -> ClosedRange<Double>? {
+        if untetheredRange == nil, let low = lowGlucoseLimit, let high = highGlucoseLimit, low < high { return low ... high }
+        let range = untetheredRange ?? glucoseRange
         let low = NSDecimalNumber(decimal: range.isMmol ? range.low.asMmolL : range.low).doubleValue
         let high = NSDecimalNumber(decimal: range.isMmol ? range.high.asMmolL : range.high).doubleValue
         return low < high ? low ... high : nil

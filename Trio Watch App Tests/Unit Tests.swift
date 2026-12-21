@@ -306,6 +306,54 @@ import WatchKit
         #expect(!watchState.expireStaleEntry(at: entryStart))
     }
 
+    @Test("Watch mode updates IOB on the same glucose reading and ages it from the watch loop")
+    func untetheredComplicationLoop() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let range = WatchGlucoseRange(low: 90, high: 180, isMmol: true)
+        watchState.currentGlucose = "6.4"
+        watchState.glucoseValues = [(now, 6.4, .white)]
+        watchState.complicationStaleMinutes = 15
+        watchState.lowGlucoseLimit = 70
+        watchState.highGlucoseLimit = 180
+        watchState.lastLoopDate = now.addingTimeInterval(-20 * 60)
+        watchState.iob = "0.80"
+        let phone = try #require(watchState.complicationSnapshot())
+        #expect(phone.isLoopStale(at: now))
+
+        let data = Data(#"{"reason":"","IOB":1.25,"COB":12}"#.utf8)
+        let determination = try JSONDecoder().decode(Determination.self, from: data)
+        watchState.applyUntetheredLoop(determination, lastLoop: now, now: now)
+        let watch = try #require(watchState.complicationSnapshot(untetheredRange: range))
+        #expect(watch.date == phone.date)
+        #expect(watch.loopDate == now)
+        #expect(watch.iob == "1.25")
+        #expect(watch.cob == Decimal(12).formatted())
+        #expect(watch.isMmol)
+        #expect(watch.limits == 5 ... 10)
+        #expect(!watch.isLoopStale(at: now))
+        #expect(watch.isLoopStale(at: now.addingTimeInterval(15 * 60 + 1)))
+
+        let later = now.addingTimeInterval(60)
+        watchState.applyUntetheredLoop(determination, lastLoop: now, now: later)
+        #expect(watchState.complicationSnapshot(untetheredRange: range) == watch)
+        #expect(watch.loopAgeText(at: later) == "1 min")
+    }
+
+    @Test("A watch session without loop data clears the phone's IOB, COB and loop date")
+    func untetheredComplicationWithoutLoop() throws {
+        watchState.glucoseValues = [(Date(), 100, .white)]
+        watchState.iob = "1.25"
+        watchState.cob = "12"
+        watchState.lastLoopDate = Date()
+        watchState.lastLoopTime = "1 min"
+        watchState.applyUntetheredLoop(nil, lastLoop: nil)
+        let snapshot = try #require(watchState.complicationSnapshot(untetheredRange: WatchGlucoseRange()))
+        #expect(snapshot.iob == "--")
+        #expect(snapshot.cob == "--")
+        #expect(snapshot.loopDate == nil)
+        #expect(snapshot.lastLoopTime == "--")
+    }
+
     @Test("Ring stops from the phone are kept only when well formed") func ringStopsFromPhone() {
         let payload: [[String: Any]] = [
             ["location": 0.0, "color": "#E65C5C"],

@@ -3086,6 +3086,9 @@ extension UntetheredWatchManager {
             )
         }
         func updateComplication() {
+            state.saveComplicationSnapshot(untetheredRange: WatchGlucoseRange(
+                low: grant.lowGlucose, high: grant.highGlucose, isMmol: units != .mgdL
+            ))
             UntetheredComplicationStore.update(
                 from: state,
                 isMmol: units != .mgdL,
@@ -3110,9 +3113,8 @@ extension UntetheredWatchManager {
                 state.delta = delta < 0 ? formatted : "+" + formatted
             }
         }
+        state.applyUntetheredLoop(data.lastDetermination, lastLoop: data.lastLoopDate)
         if let determination = data.lastDetermination {
-            state.iob = determination.iob.map { String(format: "%.2f", NSDecimalNumber(decimal: $0).doubleValue) }
-            state.cob = determination.cob.map { $0.formatted(.number.precision(.fractionLength(0))) }
             // each loop's IOB and COB for the chart's scrub line, as the phone keeps them
             if let date = determination.deliverAt ?? determination.timestamp,
                state.ownIobCob.last.map({ $0.date < date }) ?? true
@@ -3124,11 +3126,6 @@ extension UntetheredWatchManager {
                 ))
                 state.ownIobCob.removeAll { $0.date < Date().addingTimeInterval(-24 * 60 * 60) }
             }
-        }
-        if let lastLoop = data.lastLoopDate {
-            // the phone's own rounding, so the ring turns as it does there
-            let minutes = Int((Date().timeIntervalSince(lastLoop) - 30) / 60) + 1
-            state.lastLoopTime = minutes > 1440 ? "--" : "\(minutes) min"
         }
         state.lastWatchStateUpdate = Date().timeIntervalSince1970
         guard inFront else {
